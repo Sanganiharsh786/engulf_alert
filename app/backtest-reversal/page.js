@@ -15,7 +15,7 @@ import {
   Dialog, DialogContent, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
 import { ReversalChart } from "@/components/backtest/reversal-chart";
-import { DEFAULT_CONFIG, TIMEFRAMES } from "@/lib/reversalStrategy";
+import { DEFAULT_CONFIG, BACKTEST_TIMEFRAMES } from "@/lib/reversalStrategy";
 import { cn } from "@/lib/utils";
 
 const money = (n) =>
@@ -130,7 +130,7 @@ function LineChart({ points, valueKey, height = 160, color = "#60a5fa", zeroBase
 // ---------------------------------------------------------------------------
 export default function ReversalBacktestPage() {
   const [cfg, setCfg] = useState({ ...DEFAULT_CONFIG });
-  const [timeframes, setTimeframes] = useState(["5m", "15m", "1h", "4h"]);
+  const [timeframes, setTimeframes] = useState([...BACKTEST_TIMEFRAMES]);
   const [allPairs, setAllPairs] = useState([]);
   const [pairs, setPairs] = useState([]);
   // the pattern filter is selective, so a short window yields too few trades
@@ -259,8 +259,9 @@ export default function ReversalBacktestPage() {
       </div>
 
       <p className="text-xs text-muted-foreground">
-        Two reversal candles at a swing extreme, then hold through temporary pullbacks and exit on the
-        first opposite-colour candle <em>after</em> continuation resumes. The rules are fixed — pick the
+        Price moves one way, one reversal candle prints at the extreme and you enter at its close —
+        only when the stop is small. Then hold through temporary pullbacks and exit on the first
+        opposite-colour candle <em>after</em> continuation resumes. The rules are fixed — pick the
         instruments, timeframes and your risk, and run.
         See <code className="font-mono">REVERSAL_STRATEGY_README.md</code> for the exact definitions and
         the measured performance.
@@ -297,7 +298,7 @@ export default function ReversalBacktestPage() {
           <div className="flex flex-col gap-1">
             <Label className="text-[10px] uppercase tracking-wide text-muted-foreground">Timeframes</Label>
             <div className="flex flex-wrap gap-1">
-              {TIMEFRAMES.map((tf) => (
+              {BACKTEST_TIMEFRAMES.map((tf) => (
                 <button
                   key={tf}
                   onClick={() => toggleTf(tf)}
@@ -376,8 +377,9 @@ export default function ReversalBacktestPage() {
           <Num label="Risk % per trade" value={cfg.riskPercent} onChange={set("riskPercent")} step={0.1} min={0} w="w-28"
             hint="Percent of current equity risked between entry and stop on each trade" />
           <div className="text-[11px] leading-relaxed text-muted-foreground">
-            The strategy itself is fixed — reversal pattern, entry at the second reversal candle&apos;s close,
-            stop below the reversal swing, and the first-opposite-candle exit are all built in.
+            The strategy itself is fixed — the reversal candle at the swing, entry at its close, a stop
+            below the reversal swing capped at {cfg.maxRiskPercent}% of price, and the
+            first-opposite-candle exit are all built in.
             Costs are applied at {cfg.feePercentPerSide}% fee per side, {cfg.spreadPercent}% spread
             and {cfg.slippagePercent}% slippage.
           </div>
@@ -514,8 +516,8 @@ export default function ReversalBacktestPage() {
             <CardContent className="overflow-x-auto">
               {active.rowsOmitted && (
                 <div className="mb-2 text-[11px] text-muted-foreground">
-                  The annotated chart is unavailable for this timeframe ({active.bars} candles is above the
-                  payload limit). Run a shorter window or a higher timeframe to inspect trades visually.
+                  Charts are attached to the {active.chartedTrades} most recent trades on this timeframe —
+                  older rows show “—” in the chart column because the candle budget for one response ran out.
                 </div>
               )}
               <table className="w-full text-xs">
@@ -552,7 +554,7 @@ export default function ReversalBacktestPage() {
                         {t.pullbackCount}/{t.resumeCount}
                       </td>
                       <td className="px-2 py-1.5 text-right">
-                        {active.rows ? (
+                        {t.chartRows?.length ? (
                           <Button variant="ghost" size="sm" className="h-6 px-2 text-[10px]" onClick={() => setChartTrade(t)}>
                             view
                           </Button>
@@ -581,7 +583,9 @@ export default function ReversalBacktestPage() {
               {chartTrade?.entryDate} {chartTrade?.entryTime} → {chartTrade?.exitReason}
             </DialogTitle>
           </DialogHeader>
-          {chartTrade && active?.rows && <ReversalChart trade={chartTrade} rows={active.rows} />}
+          {chartTrade?.chartRows?.length ? (
+            <ReversalChart trade={chartTrade} rows={chartTrade.chartRows} />
+          ) : null}
         </DialogContent>
       </Dialog>
     </main>

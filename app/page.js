@@ -356,7 +356,7 @@ function TopBar({ auto, setAuto, dirty, saving, scanning, lastScan, onSave, onSc
           </a>
         </Button>
         <Button variant="outline" size="sm" asChild>
-          <a href="/backtest-reversal" title="Candle reversal — two reversal candles at a swing, exit on the first opposite candle after continuation resumes. Multi-timeframe.">
+          <a href="/backtest-reversal" title="Candle reversal — one reversal candle at a swing, exit on the first opposite candle after continuation resumes. 15m / 1h / 4h / 1d.">
             <BarChart3 />
             Candle Reversal
           </a>

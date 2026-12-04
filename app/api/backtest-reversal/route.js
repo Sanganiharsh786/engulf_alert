@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { readStore } from "@/lib/store";
 import { currentUser } from "@/lib/session";
 import {
-  runReversalBacktest, parseCsv, detectTimeframe, checkGaps, TIMEFRAMES,
+  runReversalBacktest, parseCsv, detectTimeframe, checkGaps, BACKTEST_TIMEFRAMES,
 } from "@/lib/reversalBacktest";
 import { DEFAULT_CONFIG } from "@/lib/reversalStrategy";
 
@@ -10,12 +10,28 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-// Candles are only echoed back for the annotated chart when a timeframe is
-// small enough to send. Above this the UI hides the chart for that timeframe
-// rather than shipping megabytes of JSON.
-const MAX_CHART_BARS = 6000;
-// across all pair × timeframe results in one response
-const TOTAL_CHART_BARS = 24000;
+// Charting: rather than echoing a whole 17 000-bar series (megabytes of JSON,
+// and the reason the chart used to disappear on the low timeframes), every
+// trade carries its OWN small window of candles. The chart is then available
+// on every timeframe, including 1m.
+const CHART_PAD = 20;        // bars of context either side of the setup
+const WINDOW_CAP = 400;      // hard cap on one trade's window
+const TOTAL_CHART_BARS = 240000; // across all pair × timeframe results
+
+// The candles around one trade: from the start of the initial leg to the exit,
+// padded, so the whole pattern plus its context is visible.
+function tradeWindow(rows, t) {
+  const from = t.annotationTs?.legStart ?? t.entryTs;
+  const to = t.annotationTs?.exit ?? t.exitTs ?? t.entryTs;
+  let i0 = rows.findIndex((r) => r[0] >= from);
+  if (i0 < 0) i0 = 0;
+  let i1 = rows.findIndex((r) => r[0] >= to);
+  if (i1 < 0) i1 = rows.length - 1;
+  i0 = Math.max(0, i0 - CHART_PAD);
+  i1 = Math.min(rows.length - 1, i1 + CHART_PAD);
+  if (i1 - i0 + 1 > WINDOW_CAP) i0 = Math.max(0, i1 - WINDOW_CAP + 1);
+  return rows.slice(i0, i1 + 1);
+}
 
 // The accepted config keys are derived from the strategy defaults, so a new
 // option in DEFAULT_CONFIG is accepted here automatically with the right type.
@@ -58,11 +74,11 @@ export async function POST(req) {
     const config = readConfig(b.config || {});
 
     let timeframes = Array.isArray(b.timeframes)
-      ? b.timeframes.filter((tf) => TIMEFRAMES.includes(tf))
+      ? b.timeframes.filter((tf) => BACKTEST_TIMEFRAMES.includes(tf))
       : [];
     if (!timeframes.length) timeframes = ["15m"];
     // keep them in the canonical order so the comparison table reads naturally
-    timeframes = TIMEFRAMES.filter((tf) => timeframes.includes(tf));
+    timeframes = BACKTEST_TIMEFRAMES.filter((tf) => timeframes.includes(tf));
 
     const opts = { config, timeframes };
 
@@ -80,7 +96,7 @@ export async function POST(req) {
 
       // a CSV can only be aggregated UP from its own spacing, never down
       const usable = timeframes.filter((tf) => {
-        const want = { "1m": 60e3, "5m": 300e3, "10m": 600e3, "15m": 900e3, "1h": 3600e3, "4h": 144e5, "1d": 864e5 }[tf];
+        const want = { "15m": 900e3, "1h": 3600e3, "4h": 144e5, "1d": 864e5 }[tf];
         return !step || want >= step;
       });
       if (!usable.length) {
@@ -118,24 +134,25 @@ export async function POST(req) {
 
     const out = await runReversalBacktest(opts);
 
-    // trim the payload: drop the per-bar state array, and only ship candles
-    // for timeframes small enough to chart
-    // Trim the payload: drop the per-bar state array, and ship candles only
-    // while they fit a total budget. With several pairs × several timeframes
-    // the raw candles would otherwise run to tens of megabytes. Smallest
-    // series are served first, so the high timeframes you actually want to
-    // eyeball keep their charts.
-    const order = [...out.results].sort((a, z) => (a.rows?.length || 0) - (z.rows?.length || 0));
-    const shipped = new Set();
+    // Trim the payload: drop the per-bar state array and the full candle
+    // series, and give each trade its own window instead. Newest trades are
+    // served first so the ones you are most likely to open keep their chart
+    // if the budget runs out.
     let budget = TOTAL_CHART_BARS;
-    for (const r of order) {
-      const n = r.rows?.length || 0;
-      if (n && n <= MAX_CHART_BARS && n <= budget) { shipped.add(r.id); budget -= n; }
-    }
     out.results = out.results.map((r) => {
       const { states, rows, ...rest } = r;
-      const keep = shipped.has(r.id);
-      return { ...rest, rows: keep ? rows : null, rowsOmitted: !keep };
+      let charted = 0;
+      const trades = (rest.trades || []).map((t) => t); // shallow copy
+      for (let i = trades.length - 1; i >= 0; i--) {
+        if (!rows || !rows.length || budget <= 0) break;
+        const win = tradeWindow(rows, trades[i]);
+        if (win.length > budget) break;
+        budget -= win.length;
+        charted++;
+        trades[i] = { ...trades[i], chartRows: win };
+      }
+      rest.trades = trades;
+      return { ...rest, rows: null, chartedTrades: charted, rowsOmitted: charted < trades.length };
     });
     out.days = opts.days || null;
     return NextResponse.json(out);
