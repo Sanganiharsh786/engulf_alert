@@ -28,3 +28,26 @@ jobs:
             --max-time 60 \
             -X GET "$SCAN_URL" \
             -H "Authorization: Bearer $CRON_SECRET"
+
+      - name: Call /api/strategy-alerts (PAXG, BTC, ETH)
+        env:
+          SCAN_URL: ${{ secrets.SCAN_URL }}
+          STRATEGY_ALERT_URL: ${{ secrets.STRATEGY_ALERT_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then
+            echo "::error::CRON_SECRET secret is not set."
+            exit 1
+          fi
+          # Default to the strategy endpoint on the same host as SCAN_URL.
+          URL="${STRATEGY_ALERT_URL:-$(echo "$SCAN_URL" | sed 's#/api/scan.*#/api/strategy-alerts#')}"
+          if [ -z "$URL" ]; then
+            echo "::error::Set SCAN_URL (or STRATEGY_ALERT_URL) to call the strategy alerts endpoint."
+            exit 1
+          fi
+          echo "Calling strategy alerts endpoint: $URL"
+          curl -sf --show-error \
+            --retry 3 --retry-delay 5 --retry-connrefused \
+            --max-time 60 \
+            -X GET "$URL?strategy=all&timeframe=1d" \
+            -H "Authorization: Bearer $CRON_SECRET"

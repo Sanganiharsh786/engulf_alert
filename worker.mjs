@@ -5,6 +5,7 @@
 //
 import { readStore, writeStore } from "./lib/store.js";
 import { runScan, ensureDnaLibrary } from "./lib/scanner.js";
+import { runStrategyAlerts } from "./lib/strategyAlerts.js";
 import { listUsers } from "./lib/auth.js";
 
 async function loop() {
@@ -16,8 +17,13 @@ async function loop() {
       waitMs = (store.settings.pollIntervalSeconds || 60) * 1000;
       await ensureDnaLibrary(store);
       const out = await runScan(store, {});
+      // Entry alerts for PAXG / BTC / ETH on both strategies.
+      const strategyOut = await runStrategyAlerts(store, {
+        timeframe: (store.settings && store.settings.strategyAlertTimeframe) || "1d",
+      });
       await writeStore(user, store);
       const alerts = out.results.reduce((a, r) => a + ((r.alerts && r.alerts.length) || 0), 0);
+      lines.push(`${user} strategy entries:${strategyOut.entries.length}`);
       const pairs = out.results
         .map((r) => (r.status === "error" ? `${r.pair}:ERR` : `${r.pair}:${r.direction || "-"}`))
         .join(" ");

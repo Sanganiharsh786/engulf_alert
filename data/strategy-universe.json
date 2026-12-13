@@ -1,22 +1,5 @@
 [
+  { "symbol": "PAXG/USDT", "exchange": "binance", "sector": "Gold" },
   { "symbol": "BTC/USDT", "exchange": "binance", "sector": "Layer1" },
-  { "symbol": "ETH/USDT", "exchange": "binance", "sector": "Layer1" },
-  { "symbol": "SOL/USDT", "exchange": "binance", "sector": "Layer1" },
-  { "symbol": "BNB/USDT", "exchange": "binance", "sector": "Layer1" },
-  { "symbol": "ADA/USDT", "exchange": "binance", "sector": "Layer1" },
-  { "symbol": "AVAX/USDT", "exchange": "binance", "sector": "Layer1" },
-  { "symbol": "DOT/USDT", "exchange": "binance", "sector": "Layer1" },
-  { "symbol": "LINK/USDT", "exchange": "binance", "sector": "Oracle" },
-  { "symbol": "UNI/USDT", "exchange": "binance", "sector": "DeFi" },
-  { "symbol": "AAVE/USDT", "exchange": "binance", "sector": "DeFi" },
-  { "symbol": "MKR/USDT", "exchange": "binance", "sector": "DeFi" },
-  { "symbol": "CRV/USDT", "exchange": "binance", "sector": "DeFi" },
-  { "symbol": "DOGE/USDT", "exchange": "binance", "sector": "Meme" },
-  { "symbol": "SHIB/USDT", "exchange": "binance", "sector": "Meme" },
-  { "symbol": "PEPE/USDT", "exchange": "binance", "sector": "Meme" },
-  { "symbol": "XRP/USDT", "exchange": "binance", "sector": "Payments" },
-  { "symbol": "LTC/USDT", "exchange": "binance", "sector": "Payments" },
-  { "symbol": "XLM/USDT", "exchange": "binance", "sector": "Payments" },
-  { "symbol": "ATOM/USDT", "exchange": "binance", "sector": "Interop" },
-  { "symbol": "NEAR/USDT", "exchange": "binance", "sector": "Layer1" }
+  { "symbol": "ETH/USDT", "exchange": "binance", "sector": "Layer1" }
 ]
