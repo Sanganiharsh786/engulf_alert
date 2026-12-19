@@ -21,6 +21,17 @@ const TIMEFRAMES = ["1h", "4h", "1d", "1w", "1m"];
 
 const WATCHLIST = ["PAXG/USDT", "BTC/USDT", "ETH/USDT"];
 
+// Max stop-loss distance from entry. The engine skips any entry whose SL is
+// wider, so only small-SL trades are taken. "" = strategy default.
+const MAX_SL_OPTIONS = [
+  { value: "", label: "Any SL" },
+  { value: "1", label: "SL ≤ 1%" },
+  { value: "1.5", label: "SL ≤ 1.5%" },
+  { value: "2", label: "SL ≤ 2%" },
+  { value: "3", label: "SL ≤ 3%" },
+  { value: "5", label: "SL ≤ 5%" },
+];
+
 function round(n, dp = 2) {
   if (n == null || isNaN(n)) return "—";
   const f = Math.pow(10, dp);
@@ -78,7 +89,8 @@ export default function StrategiesPage() {
   const [alertChecking, setAlertChecking] = useState(false);
 
   // trade history: "run" = the symbol above, "all" = watchlist x both strategies
-  const [scope, setScope] = useState("run");
+  const [scope, setScope] = useState("all");
+  const [maxSl, setMaxSl] = useState("");
   const [wlResults, setWlResults] = useState(null);
   const [wlTf, setWlTf] = useState(null);
   // chart dialog: the open entry + the list the arrows walk through
@@ -96,6 +108,7 @@ export default function StrategiesPage() {
         backtest: String(bt),
         chart: "true",
       });
+      if (maxSl) qs.set("config", JSON.stringify({ maxRiskPercent: Number(maxSl) }));
       const res = await fetch(`/api/${strategy}?${qs.toString()}`);
       const json = await res.json().catch(() => ({}));
       if (!res.ok || json.error) throw new Error(json.error || `HTTP ${res.status}`);
@@ -164,6 +177,7 @@ export default function StrategiesPage() {
       for (const coin of WATCHLIST) {
         for (const s of STRATEGIES) {
           const qs = new URLSearchParams({ symbol: coin, timeframe, backtest: "true", chart: "true" });
+          if (maxSl) qs.set("config", JSON.stringify({ maxRiskPercent: Number(maxSl) }));
           const res = await fetch(`/api/${s.key}?${qs.toString()}`);
           const json = await res.json().catch(() => ({}));
           if (!res.ok || json.error) {
@@ -244,6 +258,16 @@ export default function StrategiesPage() {
     if (scope === "all" && !wlResults && !wlLoading) runWatchlist();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scope]);
+
+  // A new SL cap re-runs the backtests so only those entries are taken.
+  const [slApplied, setSlApplied] = useState("");
+  useEffect(() => {
+    if (maxSl === slApplied) return;
+    setSlApplied(maxSl);
+    run(backtest);
+    if (scope === "all" || wlResults) runWatchlist();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [maxSl]);
 
   const openTrade = useCallback((item, list) => setView({ item, list }), []);
   const selectTrade = useCallback((item) => setView((v) => (v ? { ...v, item } : v)), []);
@@ -341,6 +365,19 @@ export default function StrategiesPage() {
           >
             {TIMEFRAMES.map((tf) => (
               <option key={tf} value={tf}>{tf}</option>
+            ))}
+          </select>
+        </div>
+        <div className="flex flex-col gap-1">
+          <Label className="text-[10px] uppercase tracking-wide text-muted-foreground">Max SL</Label>
+          <select
+            value={maxSl}
+            onChange={(e) => setMaxSl(e.target.value)}
+            className="h-8 rounded-md border border-border bg-card px-2 font-mono text-xs"
+            title="Only take entries whose stop loss is this close to entry"
+          >
+            {MAX_SL_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>{o.label}</option>
             ))}
           </select>
         </div>

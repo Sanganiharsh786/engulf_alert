@@ -27,6 +27,8 @@ export const STRATEGY_LABEL = {
 };
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0]; // Mon first
 
 const ok = (v) => v != null && isFinite(v);
 
@@ -44,6 +46,14 @@ export function fmtIst(ms, withTime = true) {
 
 function monthKeyOf(ms) {
   return ist(ms).slice(0, 7);
+}
+
+function dayKeyOf(ms) {
+  return ist(ms).slice(0, 10);
+}
+
+function weekdayOf(ms) {
+  return new Date(Number(ms) + IST_OFFSET_MS).getUTCDay();
 }
 
 function monthLabel(key) {
@@ -92,6 +102,9 @@ export function buildHistory(results) {
         entryTime: t.entryTime,
         exitTime: open ? null : t.exitTime,
         month: monthKeyOf(t.entryTime),
+        day: dayKeyOf(t.entryTime),
+        weekday: weekdayOf(t.entryTime),
+        riskPct: ok(t.riskPercent) ? Math.abs(t.riskPercent) : null,
         entry: t.entryPrice,
         stop: t.stopLoss,
         target,
@@ -183,19 +196,49 @@ function Seg({ value, onChange, options }) {
 // Month cards + month-grouped trade history.
 // ---------------------------------------------------------------------------
 export function StrategyHistory({ items, onOpen, scope, onScope, loading, showPair }) {
-  const [month, setMonth] = useState(null);
+  const [month, setMonth] = useState(null); // "YYYY-MM"
+  const [day, setDay] = useState(null); // "YYYY-MM-DD"
+  const [weekday, setWeekday] = useState(null); // 0..6
   const [side, setSide] = useState("ALL");
   const [result, setResult] = useState("ALL");
 
-  // A new data set clears a month filter that no longer exists.
+  // A new data set clears filters that no longer exist.
   useEffect(() => {
-    if (month && !items.some((t) => t.month === month)) setMonth(null);
+    if (month && !items.some((t) => t.month === month)) {
+      setMonth(null);
+      setDay(null);
+    }
   }, [items, month]);
 
-  const sideFiltered = useMemo(
+  const base = useMemo(
     () => items.filter((t) => (side === "ALL" || t.side === side) && (result === "ALL" || t.result === result)),
     [items, side, result]
   );
+
+  // Weekday cards: everything in scope except the weekday filter itself.
+  const weekdays = useMemo(() => {
+    const scoped = month ? base.filter((t) => t.month === month) : base;
+    return WEEK_ORDER.map((d) => {
+      const list = scoped.filter((t) => t.weekday === d);
+      return { d, label: WEEKDAYS[d], ...summarize(list) };
+    });
+  }, [base, month]);
+
+  const sideFiltered = useMemo(
+    () => (weekday == null ? base : base.filter((t) => t.weekday === weekday)),
+    [base, weekday]
+  );
+
+  // Daily calendar for the picked month.
+  const dayMap = useMemo(() => {
+    if (!month) return {};
+    const map = {};
+    for (const t of sideFiltered) {
+      if (t.month !== month) continue;
+      (map[t.day] = map[t.day] || []).push(t);
+    }
+    return Object.fromEntries(Object.entries(map).map(([k, list]) => [k, summarize(list)]));
+  }, [sideFiltered, month]);
 
   const months = useMemo(() => {
     const map = new Map();
@@ -208,10 +251,19 @@ export function StrategyHistory({ items, onOpen, scope, onScope, loading, showPa
       .map(([key, list]) => ({ key, label: monthLabel(key), list, ...summarize(list) }));
   }, [sideFiltered]);
 
-  const visibleMonths = month ? months.filter((m) => m.key === month) : months;
+  const visibleMonths = useMemo(() => {
+    const ms = month ? months.filter((m) => m.key === month) : months;
+    if (!day) return ms;
+    return ms
+      .map((m) => {
+        const list = m.list.filter((t) => t.day === day);
+        return { ...m, list, ...summarize(list) };
+      })
+      .filter((m) => m.list.length);
+  }, [months, month, day]);
   const flat = useMemo(() => visibleMonths.flatMap((m) => m.list), [visibleMonths]);
   const total = summarize(sideFiltered);
-  const cols = showPair ? 12 : 10;
+  const cols = showPair ? 14 : 12;
 
   return (
     <Card>
@@ -284,7 +336,10 @@ export function StrategyHistory({ items, onOpen, scope, onScope, loading, showPa
                 return (
                   <button
                     key={m.key}
-                    onClick={() => setMonth(active ? null : m.key)}
+                    onClick={() => {
+                      setMonth(active ? null : m.key);
+                      setDay(null);
+                    }}
                     aria-pressed={active}
                     className={cn(
                       "rounded-lg border p-2.5 text-left transition",
@@ -313,17 +368,83 @@ export function StrategyHistory({ items, onOpen, scope, onScope, loading, showPa
               })}
             </div>
 
+            {/* daily calendar inside the picked month */}
+            {month && (
+              <div className="px-4 pb-4">
+                <div className="mb-2 text-[10px] uppercase tracking-wide text-muted-foreground">
+                  Daily · {monthLabel(month)} · click a day to see its trades
+                </div>
+                <DayCalendar monthKey={month} dayMap={dayMap} selected={day} onPick={(k) => setDay(day === k ? null : k)} />
+              </div>
+            )}
+
+            {/* which weekday works */}
+            <div className="px-4 pb-4">
+              <div className="mb-2 flex items-center justify-between text-[10px] uppercase tracking-wide text-muted-foreground">
+                <span>By weekday{month ? ` · ${monthLabel(month)}` : ""} · click to filter</span>
+                {(weekday != null || day) && (
+                  <button
+                    className="normal-case text-primary hover:underline"
+                    onClick={() => {
+                      setWeekday(null);
+                      setDay(null);
+                    }}
+                  >
+                    Clear day filters
+                  </button>
+                )}
+              </div>
+              <div className="grid grid-cols-4 gap-2 sm:grid-cols-7">
+                {weekdays.map((w) => {
+                  const active = weekday === w.d;
+                  return (
+                    <button
+                      key={w.d}
+                      disabled={!w.trades}
+                      onClick={() => setWeekday(active ? null : w.d)}
+                      className={cn(
+                        "rounded-md border p-2 text-left transition",
+                        !w.trades
+                          ? "cursor-default border-border/40 opacity-40"
+                          : active
+                          ? "border-primary bg-primary/10"
+                          : "border-border bg-popover hover:border-primary/40"
+                      )}
+                    >
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="font-semibold">{w.label}</span>
+                        <span className="text-muted-foreground">{w.trades}</span>
+                      </div>
+                      <div
+                        className={cn(
+                          "mt-0.5 font-mono text-sm font-bold tnum",
+                          w.net > 0 ? "text-bull" : w.net < 0 ? "text-bear" : "text-muted-foreground"
+                        )}
+                      >
+                        {w.trades ? signedPct(w.net, 1) : "—"}
+                      </div>
+                      <div className="font-mono text-[10px] tnum text-muted-foreground">
+                        {w.trades ? `${w.winRate}% win` : ""}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             {/* grouped table */}
             <div className="overflow-x-auto border-t border-border">
               <table className="w-full text-xs">
                 <thead className="text-left text-[10px] uppercase tracking-wide text-muted-foreground">
                   <tr className="border-b border-border">
                     <th className="whitespace-nowrap px-3 py-2">Entry (IST)</th>
+                    <th className="px-3 py-2">Day</th>
                     {showPair && <th className="px-3 py-2">Pair</th>}
                     {showPair && <th className="px-3 py-2">Strategy</th>}
                     <th className="px-3 py-2">Side</th>
                     <th className="px-3 py-2">Entry</th>
                     <th className="px-3 py-2">SL</th>
+                    <th className="whitespace-nowrap px-3 py-2">SL %</th>
                     <th className="px-3 py-2">TP</th>
                     <th className="px-3 py-2">Exit</th>
                     <th className="px-3 py-2">Result</th>
@@ -343,6 +464,68 @@ export function StrategyHistory({ items, onOpen, scope, onScope, loading, showPa
         )}
       </CardContent>
     </Card>
+  );
+}
+
+function DayCalendar({ monthKey, dayMap, selected, onPick }) {
+  const [y, m] = monthKey.split("-").map(Number);
+  const first = new Date(Date.UTC(y, m - 1, 1)).getUTCDay(); // 0 = Sun
+  const lead = (first + 6) % 7; // Monday-first grid
+  const days = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const cells = [...Array(lead).fill(null), ...Array.from({ length: days }, (_, i) => i + 1)];
+  while (cells.length % 7) cells.push(null);
+  return (
+    <div>
+      <div className="mb-1 grid grid-cols-7 gap-1">
+        {WEEK_ORDER.map((d) => (
+          <div key={d} className="text-center text-[10px] text-muted-foreground">
+            {WEEKDAYS[d]}
+          </div>
+        ))}
+      </div>
+      <div className="grid grid-cols-7 gap-1">
+        {cells.map((d, i) => {
+          if (d == null) return <div key={i} className="h-14" />;
+          const key = `${monthKey}-${String(d).padStart(2, "0")}`;
+          const s = dayMap[key];
+          const active = selected === key;
+          return (
+            <button
+              key={i}
+              disabled={!s}
+              onClick={() => onPick(key)}
+              className={cn(
+                "relative h-14 rounded-md border text-left transition",
+                !s
+                  ? "cursor-default border-border/30 text-muted-foreground/40"
+                  : active
+                  ? "border-primary bg-primary/15"
+                  : s.net > 0
+                  ? "border-bull/30 bg-bull/10 hover:border-bull"
+                  : s.net < 0
+                  ? "border-bear/30 bg-bear/10 hover:border-bear"
+                  : "border-border bg-popover hover:border-primary/40"
+              )}
+            >
+              <span className="absolute left-1.5 top-1 text-[10px]">{d}</span>
+              {s && (
+                <span className="absolute bottom-1 left-1.5 right-1.5 flex items-end justify-between">
+                  <span
+                    className={cn(
+                      "font-mono text-[11px] font-bold tnum",
+                      s.net > 0 ? "text-bull" : s.net < 0 ? "text-bear" : "text-muted-foreground"
+                    )}
+                  >
+                    {s.trades === s.open ? "open" : signedPct(s.net, 1)}
+                  </span>
+                  <span className="text-[9px] text-muted-foreground">{s.trades}t</span>
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+    </div>
   );
 }
 
@@ -370,6 +553,7 @@ function MonthRows({ m, cols, showPair, onOpen }) {
             title="Open on chart"
           >
             <td className="whitespace-nowrap px-3 py-2">{fmtIst(t.entryTime, intraday)}</td>
+            <td className="px-3 py-2 font-sans text-muted-foreground">{WEEKDAYS[t.weekday]}</td>
             {showPair && <td className="whitespace-nowrap px-3 py-2 font-semibold">{t.symbol}</td>}
             {showPair && (
               <td className="whitespace-nowrap px-3 py-2 font-sans text-muted-foreground">
@@ -381,6 +565,7 @@ function MonthRows({ m, cols, showPair, onOpen }) {
             </td>
             <td className="px-3 py-2">{fmtPrice(t.entry, dp)}</td>
             <td className="px-3 py-2 text-bear">{fmtPrice(t.stop, dp)}</td>
+            <td className="px-3 py-2 text-muted-foreground">{ok(t.riskPct) ? `${t.riskPct.toFixed(2)}%` : "—"}</td>
             <td className="px-3 py-2 text-bull">{fmtPrice(t.target, dp)}</td>
             <td className="px-3 py-2">{t.exitPrice == null ? "—" : fmtPrice(t.exitPrice, dp)}</td>
             <td className="px-3 py-2">
