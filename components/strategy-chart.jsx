@@ -32,7 +32,10 @@ const C = {
   level: "rgba(245, 158, 11, 0.75)",
 };
 
-const sec = (ms) => Math.floor(Number(ms) / 1000);
+// The chart library draws UTC; shift by +5:30 so the axis reads IST, like the
+// rest of the dashboard.
+export const IST_OFFSET_MS = 5.5 * 3600 * 1000;
+const sec = (ms) => Math.floor((Number(ms) + IST_OFFSET_MS) / 1000);
 const ok = (v) => v != null && isFinite(v);
 
 export function priceDecimals(p) {
