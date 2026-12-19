@@ -1,7 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { ArrowLeft, Bell, Crosshair, Layers, Play, RefreshCw, Search } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  ArrowLeft, Bell, ChevronLeft, ChevronRight, Crosshair, Layers, Maximize2, Play, RefreshCw, Search,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -10,6 +12,7 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Spinner } from "@/components/backtest/spinner";
 import { cn } from "@/lib/utils";
+import { StrategyChart, toChartTrade, fmtPrice, priceDecimals } from "@/components/strategy-chart";
 
 const STRATEGIES = [
   { key: "green-bos", label: "3 Green + 2 BOS" },
@@ -59,6 +62,50 @@ function Level({ label, value, tone = "default" }) {
   );
 }
 
+// One line above the chart with the exact numbers, so the chart itself only
+// needs the box and a few pills.
+function TradeStrip({ trade, dp }) {
+  if (!trade) return null;
+  if (!trade.hasEntry) {
+    return (
+      <div className="rounded-md bg-muted/40 px-3 py-2 text-[11px] text-muted-foreground">
+        No entry yet — pattern levels only.
+      </div>
+    );
+  }
+  const long = trade.dir === "long";
+  const pc = (to) => (trade.entry ? ((to - trade.entry) / trade.entry) * 100 : null);
+  const risk = trade.stop != null ? Math.abs(trade.entry - trade.stop) : null;
+  const reward = trade.target != null ? Math.abs(trade.target - trade.entry) : null;
+  const sgn = (v) => (v == null || isNaN(v) ? "—" : `${v > 0 ? "+" : ""}${v.toFixed(2)}%`);
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-md bg-muted/40 px-3 py-2 font-mono text-[11px] tnum">
+      <span
+        className={cn(
+          "rounded px-1.5 py-0.5 text-[10px] font-bold uppercase",
+          long ? "bg-bull/20 text-bull" : "bg-bear/20 text-bear"
+        )}
+      >
+        {long ? "Long" : "Short"}
+      </span>
+      <span>Entry <b>{fmtPrice(trade.entry, dp)}</b></span>
+      <span className="text-bear">SL <b>{fmtPrice(trade.stop, dp)}</b> ({sgn(pc(trade.stop))})</span>
+      <span className="text-bull">TP <b>{fmtPrice(trade.target, dp)}</b> ({sgn(pc(trade.target))})</span>
+      <span>RR <b>1 : {risk && reward != null ? (reward / risk).toFixed(2) : "—"}</b></span>
+      {trade.closed ? (
+        <span className={trade.pnl > 0 ? "text-bull" : trade.pnl < 0 ? "text-bear" : ""}>
+          Exit <b>{fmtPrice(trade.exitPrice, dp)}</b> · {sgn(trade.pnl)}
+          {trade.outcome ? <span className="text-muted-foreground"> · {trade.outcome}</span> : null}
+        </span>
+      ) : trade.ended ? (
+        <span className="text-muted-foreground">{trade.outcome || "Closed"}</span>
+      ) : (
+        <span className="text-primary">Open</span>
+      )}
+    </div>
+  );
+}
+
 export default function StrategiesPage() {
   const [strategy, setStrategy] = useState("green-bos");
   const [symbol, setSymbol] = useState("BTC/USDT");
@@ -82,6 +129,12 @@ export default function StrategiesPage() {
   const [alertError, setAlertError] = useState("");
   const [alertChecking, setAlertChecking] = useState(false);
 
+  // chart: "setup" = the current setup, a number = index into backtest trades
+  const [sel, setSel] = useState("setup");
+  const [showPattern, setShowPattern] = useState(true);
+  const [fitKey, setFitKey] = useState(0);
+  const chartCardRef = useRef(null);
+
   async function run(boad) {
     setLoading(true);
     setError("");
@@ -92,16 +145,26 @@ export default function StrategiesPage() {
         symbol,
         timeframe,
         backtest: String(bt),
+        chart: "true",
       });
       const res = await fetch(`/api/${strategy}?${qs.toString()}`);
       const json = await res.json().catch(() => ({}));
       if (!res.ok || json.error) throw new Error(json.error || `HTTP ${res.status}`);
-      setData(json);
+      showData(json);
     } catch (e) {
       setError(String(e.message || e));
     } finally {
       setLoading(false);
     }
+  }
+
+  // Pick what the chart opens on: the live setup if it has anything to show,
+  // otherwise the newest backtest trade.
+  function showData(json) {
+    setData(json);
+    const t = json?.backtest?.trades || [];
+    const s = json?.setup;
+    setSel(s && s.found ? "setup" : t.length ? t.length - 1 : "setup");
   }
 
   useEffect(() => {
@@ -197,9 +260,9 @@ export default function StrategiesPage() {
     setSymbol(hit.symbol);
     setData(null);
     window.scrollTo({ top: 0, behavior: "smooth" });
-    fetch(`/api/${strategy}?symbol=${encodeURIComponent(hit.symbol)}&timeframe=${timeframe}&backtest=true`)
+    fetch(`/api/${strategy}?symbol=${encodeURIComponent(hit.symbol)}&timeframe=${timeframe}&backtest=true&chart=true`)
       .then((r) => r.json())
-      .then((json) => (json.error ? setError(json.error) : setData(json)))
+      .then((json) => (json.error ? setError(json.error) : showData(json)))
       .catch((e) => setError(String(e.message || e)));
   }
 
@@ -207,6 +270,25 @@ export default function StrategiesPage() {
   const stats = data?.backtest?.stats;
   const trades = data?.backtest?.trades || [];
   const isGreen = strategy === "green-bos";
+  const chartStrategy = data?.strategy || strategy;
+  const ohlc = data?.ohlc;
+
+  const chartTrade = useMemo(() => {
+    if (!data || !ohlc) return null;
+    const list = data.backtest?.trades || [];
+    let src = sel === "setup" ? data.setup : list[sel];
+    // A closed setup has no exit fields of its own; its backtest trade does.
+    if (sel === "setup" && src?.entryIndex != null) {
+      const same = list.find((t) => t.entryIndex === src.entryIndex);
+      if (same) src = { ...src, ...same };
+    }
+    return toChartTrade(chartStrategy, src, ohlc.length - 1);
+  }, [data, ohlc, sel, chartStrategy]);
+
+  function pickTrade(i) {
+    setSel(i);
+    chartCardRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
 
   return (
     <main className="mx-auto max-w-[1200px] px-4 py-6 sm:px-6">
@@ -288,6 +370,76 @@ export default function StrategiesPage() {
         <Alert className="mt-4 border-bear/40 bg-bear/10">
           <AlertDescription className="text-sm text-bear">{error}</AlertDescription>
         </Alert>
+      )}
+
+      {data && ohlc && (
+        <Card ref={chartCardRef} className="mt-4 scroll-mt-4">
+          <CardHeader className="pb-2">
+            <CardTitle className="flex flex-wrap items-center justify-between gap-2 text-sm">
+              <span className="font-mono">
+                {data.symbol} · {data.timeframe}
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  size="sm"
+                  variant={sel === "setup" ? "default" : "outline"}
+                  className="h-7 px-2 text-xs"
+                  onClick={() => setSel("setup")}
+                >
+                  Current setup
+                </Button>
+                {trades.length > 0 && (
+                  <div className="flex items-center rounded-md border border-border">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 px-1.5"
+                      disabled={sel === 0}
+                      onClick={() => setSel(sel === "setup" ? trades.length - 1 : Math.max(0, sel - 1))}
+                    >
+                      <ChevronLeft className="size-3.5" />
+                    </Button>
+                    <span className="min-w-[72px] text-center font-mono text-[11px] text-muted-foreground">
+                      {sel === "setup"
+                        ? `${trades.length} trade${trades.length === 1 ? "" : "s"}`
+                        : `Trade ${sel + 1}/${trades.length}`}
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 px-1.5"
+                      disabled={sel === "setup" || sel >= trades.length - 1}
+                      onClick={() => setSel(sel === "setup" ? trades.length - 1 : sel + 1)}
+                    >
+                      <ChevronRight className="size-3.5" />
+                    </Button>
+                  </div>
+                )}
+                <Button
+                  size="sm"
+                  variant={showPattern ? "secondary" : "outline"}
+                  className="h-7 px-2 text-xs"
+                  onClick={() => setShowPattern((v) => !v)}
+                >
+                  Pattern
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-7 px-2"
+                  title="Zoom to trade"
+                  onClick={() => setFitKey((k) => k + 1)}
+                >
+                  <Maximize2 className="size-3.5" />
+                </Button>
+              </div>
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-2 pt-0">
+            <TradeStrip trade={chartTrade} dp={priceDecimals(ohlc[ohlc.length - 1][4])} />
+            <StrategyChart ohlc={ohlc} trade={chartTrade} showPattern={showPattern} fitKey={fitKey} />
+          </CardContent>
+        </Card>
       )}
 
       <Card className="mt-4">
@@ -471,7 +623,10 @@ export default function StrategiesPage() {
       {backtest && trades.length > 0 && (
         <Card className="mt-4">
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm">Trades ({trades.length})</CardTitle>
+            <CardTitle className="flex items-center justify-between text-sm">
+              <span>Trades ({trades.length})</span>
+              <span className="text-[11px] font-normal text-muted-foreground">Click a row to see it on the chart</span>
+            </CardTitle>
           </CardHeader>
           <CardContent className="p-0">
             <div className="overflow-x-auto">
@@ -488,8 +643,15 @@ export default function StrategiesPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
-                  {[...trades].reverse().map((t, i) => (
-                    <tr key={i}>
+                  {[...trades].reverse().map((t, i) => {
+                    const idx = trades.length - 1 - i;
+                    return (
+                    <tr
+                      key={idx}
+                      onClick={() => pickTrade(idx)}
+                      className={cn("cursor-pointer hover:bg-muted/40", sel === idx && "bg-primary/10")}
+                      title="Show on chart"
+                    >
                       <td className="px-4 py-2 font-mono">{fmtDate(t.entryTime)}</td>
                       <td className="px-4 py-2 font-mono">{fmtDate(t.exitTime)}</td>
                       <td className="px-4 py-2 font-mono">{round(t.entryPrice)}</td>
@@ -505,7 +667,8 @@ export default function StrategiesPage() {
                       </td>
                       <td className="px-4 py-2 font-mono">{t.barsHeld}</td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

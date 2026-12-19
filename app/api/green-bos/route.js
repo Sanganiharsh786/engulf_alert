@@ -21,6 +21,7 @@ export async function GET(req) {
     );
   }
   const backtest = searchParams.get("backtest") === "true";
+  const withChart = searchParams.get("chart") === "true";
   const bars = Number(searchParams.get("bars")) || (backtest ? 1000 : 500);
   const config = readConfigParam(searchParams.get("config"));
 
@@ -52,6 +53,11 @@ export async function GET(req) {
         ? { stats: result.stats, trades: result.trades }
         : null,
       config: result.config,
+      // [time, open, high, low, close] — same array the strategy ran on, so
+      // setup / trade indices line up with it.
+      ohlc: withChart
+        ? candles.map((c) => [c.time, c.open, c.high, c.low, c.close])
+        : undefined,
     });
   } catch (e) {
     return NextResponse.json(
