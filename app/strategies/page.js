@@ -17,7 +17,9 @@ const STRATEGIES = [
   { key: "head-shoulders", label: "Head & Shoulders" },
 ];
 
-const TIMEFRAMES = ["1h", "4h", "1d", "1w", "1m"];
+const TIMEFRAMES = ["15m", "30m", "1h", "2h", "4h", "1d", "1w", "1M"];
+
+const TF_LABEL = { "1M": "1M (month)" };
 
 const WATCHLIST = ["PAXG/USDT", "BTC/USDT", "ETH/USDT"];
 
@@ -93,6 +95,7 @@ export default function StrategiesPage() {
   const [maxSl, setMaxSl] = useState("");
   const [wlResults, setWlResults] = useState(null);
   const [wlTf, setWlTf] = useState(null);
+  const [wlProgress, setWlProgress] = useState("");
   // chart dialog: the open entry + the list the arrows walk through
   const [view, setView] = useState(null);
 
@@ -167,39 +170,47 @@ export default function StrategiesPage() {
     setScanError("");
   }
 
-  async function runWatchlist() {
+  async function runWatchlist(tfs) {
+    const list = Array.isArray(tfs) && tfs.length ? tfs : [timeframe];
     setWlLoading(true);
     setWlError("");
     setWlRows([]);
+    setWlProgress("");
     const rows = [];
     const results = [];
+    const totalJobs = WATCHLIST.length * STRATEGIES.length * list.length;
+    let done = 0;
     try {
       for (const coin of WATCHLIST) {
         for (const s of STRATEGIES) {
-          const qs = new URLSearchParams({ symbol: coin, timeframe, backtest: "true", chart: "true" });
-          if (maxSl) qs.set("config", JSON.stringify({ maxRiskPercent: Number(maxSl) }));
-          const res = await fetch(`/api/${s.key}?${qs.toString()}`);
-          const json = await res.json().catch(() => ({}));
-          if (!res.ok || json.error) {
-            rows.push({ coin, strategy: s.label, error: json.error || `HTTP ${res.status}` });
-            continue;
+          for (const tf of list) {
+            setWlProgress(`${++done}/${totalJobs} · ${coin} ${s.label} ${tf}`);
+            const qs = new URLSearchParams({ symbol: coin, timeframe: tf, backtest: "true", chart: "true" });
+            if (maxSl) qs.set("config", JSON.stringify({ maxRiskPercent: Number(maxSl) }));
+            const res = await fetch(`/api/${s.key}?${qs.toString()}`);
+            const json = await res.json().catch(() => ({}));
+            if (!res.ok || json.error) {
+              rows.push({ coin, strategy: s.label, tf, error: json.error || `HTTP ${res.status}` });
+              continue;
+            }
+            rows.push({ coin, strategy: s.label, tf, stats: json.backtest?.stats, stage: json.setup?.stage });
+            results.push({
+              symbol: json.symbol,
+              strategy: s.key,
+              timeframe: json.timeframe,
+              ohlc: json.ohlc,
+              trades: json.backtest?.trades || [],
+            });
           }
-          rows.push({ coin, strategy: s.label, stats: json.backtest?.stats, stage: json.setup?.stage });
-          results.push({
-            symbol: json.symbol,
-            strategy: s.key,
-            timeframe: json.timeframe,
-            ohlc: json.ohlc,
-            trades: json.backtest?.trades || [],
-          });
         }
       }
       setWlRows(rows);
       setWlResults(results);
-      setWlTf(timeframe);
+      setWlTf(list.length > 1 ? "all" : list[0]);
     } catch (e) {
       setWlError(String(e.message || e));
     } finally {
+      setWlProgress("");
       setWlLoading(false);
     }
   }
@@ -265,7 +276,7 @@ export default function StrategiesPage() {
     if (maxSl === slApplied) return;
     setSlApplied(maxSl);
     run(backtest);
-    if (scope === "all" || wlResults) runWatchlist();
+    if (scope === "all" || wlResults) runWatchlist(wlTf === "all" ? TIMEFRAMES : [timeframe]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [maxSl]);
 
@@ -364,7 +375,7 @@ export default function StrategiesPage() {
             className="h-8 rounded-md border border-border bg-card px-2 font-mono text-xs"
           >
             {TIMEFRAMES.map((tf) => (
-              <option key={tf} value={tf}>{tf}</option>
+              <option key={tf} value={tf}>{TF_LABEL[tf] || tf}</option>
             ))}
           </select>
         </div>
@@ -413,14 +424,21 @@ export default function StrategiesPage() {
         <CardHeader className="pb-2">
           <CardTitle className="flex flex-wrap items-center justify-between gap-2 text-sm">
             <span>Watchlist backtest · PAXG, BTC, ETH</span>
-            <Button size="sm" variant="outline" onClick={runWatchlist} disabled={wlLoading}>
-              <RefreshCw className={cn("size-3.5", wlLoading && "animate-spin")} />
-              {wlLoading ? "Running…" : "Backtest 3 coins"}
-            </Button>
+            <span className="flex items-center gap-2">
+              <Button size="sm" variant="outline" onClick={() => runWatchlist([timeframe])} disabled={wlLoading}>
+                <RefreshCw className={cn("size-3.5", wlLoading && "animate-spin")} />
+                {wlLoading ? "Running…" : "Backtest 3 coins"}
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => runWatchlist(TIMEFRAMES)} disabled={wlLoading}>
+                <RefreshCw className={cn("size-3.5", wlLoading && "animate-spin")} />
+                All timeframes
+              </Button>
+            </span>
           </CardTitle>
         </CardHeader>
         <CardContent className="p-0">
           {wlError && <p className="px-4 py-3 text-xs text-bear">{wlError}</p>}
+          {wlProgress && <p className="px-4 py-2 text-xs text-muted-foreground">Running {wlProgress}</p>}
           {wlRows.length > 0 ? (
             <div className="overflow-x-auto">
               <table className="w-full text-xs">
@@ -428,6 +446,7 @@ export default function StrategiesPage() {
                   <tr>
                     <th className="px-4 py-2">Symbol</th>
                     <th className="px-4 py-2">Strategy</th>
+                    <th className="px-4 py-2">TF</th>
                     <th className="px-4 py-2">Stage</th>
                     <th className="px-4 py-2">Trades</th>
                     <th className="px-4 py-2">Win rate</th>
@@ -441,6 +460,7 @@ export default function StrategiesPage() {
                     <tr key={i}>
                       <td className="px-4 py-2 font-mono font-semibold">{r.coin}</td>
                       <td className="px-4 py-2">{r.strategy}</td>
+                      <td className="px-4 py-2 font-mono">{r.tf}</td>
                       <td className="px-4 py-2">{r.error ? <span className="text-bear">{r.error}</span> : r.stage}</td>
                       <td className="px-4 py-2 font-mono">{r.stats ? r.stats.trades : "—"}</td>
                       <td className="px-4 py-2 font-mono">{r.stats ? `${round(r.stats.winRate)}%` : "—"}</td>

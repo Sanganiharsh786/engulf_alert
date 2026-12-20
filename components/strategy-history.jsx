@@ -201,6 +201,18 @@ export function StrategyHistory({ items, onOpen, scope, onScope, loading, showPa
   const [weekday, setWeekday] = useState(null); // 0..6
   const [side, setSide] = useState("ALL");
   const [result, setResult] = useState("ALL");
+  const [tf, setTf] = useState("ALL");
+
+  const tfOptions = useMemo(() => {
+    const set = new Set();
+    for (const t of items) if (t.timeframe) set.add(t.timeframe);
+    const order = ["15m", "30m", "1h", "2h", "4h", "1d", "1w", "1M"];
+    return [...set].sort((a, b) => order.indexOf(a) - order.indexOf(b));
+  }, [items]);
+
+  useEffect(() => {
+    if (tf !== "ALL" && !items.some((t) => t.timeframe === tf)) setTf("ALL");
+  }, [items, tf]);
 
   // A new data set clears filters that no longer exist.
   useEffect(() => {
@@ -211,8 +223,14 @@ export function StrategyHistory({ items, onOpen, scope, onScope, loading, showPa
   }, [items, month]);
 
   const base = useMemo(
-    () => items.filter((t) => (side === "ALL" || t.side === side) && (result === "ALL" || t.result === result)),
-    [items, side, result]
+    () =>
+      items.filter(
+        (t) =>
+          (tf === "ALL" || t.timeframe === tf) &&
+          (side === "ALL" || t.side === side) &&
+          (result === "ALL" || t.result === result)
+      ),
+    [items, tf, side, result]
   );
 
   // Weekday cards: everything in scope except the weekday filter itself.
@@ -263,7 +281,7 @@ export function StrategyHistory({ items, onOpen, scope, onScope, loading, showPa
   }, [months, month, day]);
   const flat = useMemo(() => visibleMonths.flatMap((m) => m.list), [visibleMonths]);
   const total = summarize(sideFiltered);
-  const cols = showPair ? 14 : 12;
+  const cols = showPair ? 15 : 13;
 
   return (
     <Card>
@@ -286,6 +304,19 @@ export function StrategyHistory({ items, onOpen, scope, onScope, loading, showPa
                   { value: "all", label: "All coins · both strategies" },
                 ]}
               />
+            )}
+            {tfOptions.length > 1 && (
+              <select
+                value={tf}
+                onChange={(e) => setTf(e.target.value)}
+                aria-label="Timeframe"
+                className="h-7 rounded-md border border-border bg-card px-2 font-mono text-[11px]"
+              >
+                <option value="ALL">All timeframes</option>
+                {tfOptions.map((x) => (
+                  <option key={x} value={x}>{x}</option>
+                ))}
+              </select>
             )}
             <Seg
               value={side}
@@ -441,6 +472,7 @@ export function StrategyHistory({ items, onOpen, scope, onScope, loading, showPa
                     <th className="px-3 py-2">Day</th>
                     {showPair && <th className="px-3 py-2">Pair</th>}
                     {showPair && <th className="px-3 py-2">Strategy</th>}
+                    {showPair && <th className="px-3 py-2">TF</th>}
                     <th className="px-3 py-2">Side</th>
                     <th className="px-3 py-2">Entry</th>
                     <th className="px-3 py-2">SL</th>
@@ -544,7 +576,7 @@ function MonthRows({ m, cols, showPair, onOpen }) {
       </tr>
       {m.list.map((t) => {
         const dp = priceDecimals(t.entry);
-        const intraday = !["1d", "1w", "1m"].includes(t.timeframe);
+        const intraday = !["1d", "1w", "1m", "1M"].includes(t.timeframe);
         return (
           <tr
             key={t.key}
@@ -560,6 +592,7 @@ function MonthRows({ m, cols, showPair, onOpen }) {
                 {STRATEGY_LABEL[t.strategy]}
               </td>
             )}
+            {showPair && <td className="px-3 py-2 text-muted-foreground">{t.timeframe}</td>}
             <td className="px-3 py-2">
               <SideBadge side={t.side} />
             </td>
@@ -630,7 +663,7 @@ export function StrategyTradeDialog({ item, list, onSelect, onClose }) {
   const pc = (to) => (ok(item.entry) && ok(to) ? ((to - item.entry) / item.entry) * 100 : null);
   const risk = ok(item.entry) && ok(item.stop) ? Math.abs(item.entry - item.stop) : null;
   const reward = ok(item.entry) && ok(item.target) ? Math.abs(item.target - item.entry) : null;
-  const intraday = !["1d", "1w", "1m"].includes(item.timeframe);
+  const intraday = !["1d", "1w", "1m", "1M"].includes(item.timeframe);
 
   return (
     <Dialog open onOpenChange={(v) => !v && onClose()}>
